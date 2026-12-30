@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BST Harga Produk Amazon – Traversal Iteratif vs Rekursif</title>
+<style>
+:root{--bg:#f6f7f9;--fg:#1c2330;--mut:#5d6778;--card:#fff;--line:#d9dee7;--a:#1f5fbf;--b:#c2410c}
+@media (prefers-color-scheme:dark){:root{--bg:#141a24;--fg:#e8ecf3;--mut:#9aa6b8;--card:#1c2433;--line:#2c3649;--a:#6aa3ff;--b:#ff9a5c}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}
+p.s{color:var(--mut);margin:0 0 20px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+label{display:inline-flex;flex-direction:column;gap:4px;margin:0 12px 10px 0;color:var(--mut);font-size:13px}
+input,select,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+button{background:var(--a);color:#fff;border-color:var(--a);cursor:pointer}
+button.g{background:transparent;color:var(--fg);border-color:var(--line)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.w{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child,td.l,th.l{text-align:left}
+td.l{max-width:420px;overflow:hidden;text-overflow:ellipsis}
+canvas{width:100%;height:auto;display:block}
+#st{color:var(--mut);margin:6px 0 0;min-height:20px}
+.err{color:#c0392b}
+</style>
+</head>
+<body>
+<main>
+<h1>Pencarian Produk Berdasarkan Rentang Harga dengan BST</h1>
+<p class="s">Amazon Products Dataset 2023 · traversal pohon biner (preorder, inorder, postorder) · iteratif vs rekursif</p>
+
+<section>
+<h2>1. Muat dataset</h2>
+<label>Maks baris dibaca (0 = semua)<input type="number" id="mr" value="0" min="0" step="10000"></label>
+<label>File amazon_products.csv (dari Kaggle)<input type="file" id="f" accept=".csv"></label>
+<p id="st">Belum ada data. Unduh dataset dari Kaggle lalu pilih file CSV-nya.</p>
+</section>
+
+<section>
+<h2>2. Cari produk dalam rentang harga</h2>
+<label>Harga min (USD)<input type="number" id="lo" value="20" min="0" step="0.01"></label>
+<label>Harga maks (USD)<input type="number" id="hi" value="50" min="0" step="0.01"></label>
+<label>Jumlah data (n)<input type="number" id="qn" value="10000" min="1" max="100000"></label>
+<label>Algoritma<select id="qa"><option value="iter">Iteratif (stack eksplisit)</option><option value="rec">Rekursif</option></select></label>
+<div><button id="qb" disabled>Cari</button></div>
+<p id="qs" class="s" style="margin-top:10px"></p>
+<div class="w"><table id="qt"><thead><tr><th>ASIN</th><th class="l">Judul</th><th>Harga</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<section>
+<h2>3. Benchmark running time</h2>
+<label>Traversal<select id="bt"><option value="inorder">Inorder</option><option value="preorder">Preorder</option><option value="postorder">Postorder</option></select></label>
+<label>Bentuk pohon<select id="bs"><option value="bal">Acak (rata-rata/terbaik: seimbang)</option><option value="skew">Miring (terburuk: n ≤ 5.000)</option></select></label>
+<label>Pengulangan per ukuran<input type="number" id="br" value="5" min="1" max="30"></label>
+<div><button id="bb" disabled>Jalankan benchmark</button> <button id="dl" class="g" disabled>Unduh grafik (PNG)</button></div>
+<p id="bst" class="s" style="margin-top:10px"></p>
+<canvas id="cv" width="900" height="420"></canvas>
+<div class="w"><table id="bt2"><thead><tr><th>n</th><th>Iteratif (ms)</th><th>Rekursif (ms)</th><th>Iteratif/n (µs)</th><th>Rekursif/n (µs)</th></tr></thead><tbody></tbody></table></div>
+</section>
+</main>
+
+<script>
+"use strict";
+// ---------- Pembaca CSV bertahap (streaming, tanpa library) ----------
+// Hanya kolom asin, title, price yang disimpan agar memori hemat.
+async function loadCSV(file,maxRows,onProgress){
+  const reader=file.stream().getReader(), dec=new TextDecoder();
+  let q=false,pq=false,col=0,cur="",row0=true,header=[],ia=-1,it=-1,ip=-1;
+  let A="",T="",P="",bytes=0,seen=0,done=false,last=performance.now();
+  const out=[];
+  const endField=()=>{
+    if(row0) header.push(cur.trim());
+    else if(col===ia) A=cur; else if(col===it) T=cur; else if(col===ip) P=cur;
+    cur=""; col++;
+  };
+  const endRow=()=>{
+    endField();
+    if(row0){
+      row0=false; ia=header.indexOf("asin"); it=header.indexOf("title"); ip=header.indexOf("price");
+      if(ip<0) throw new Error("Kolom 'price' tidak ditemukan. Pastikan file adalah amazon_products.csv.");
+    } else {
+      seen++; const p=parseFloat(P);
+      if(isFinite(p)&&p>0) out.push({asin:A,title:T.slice(0,100),price:p});
+      if(maxRows>0&&seen>=maxRows) done=true;
+    }
+    A=T=P=""; col=0;
+  };
+  while(!done){
+    const {value,done:end}=await reader.read();
+    if(end) break;
+    bytes+=value.length;
+    const text=dec.decode(value,{stream:true});
+    for(let i=0;i<text.length&&!done;i++){
+      const c=text[i];
+      if(pq){ // sebelumnya ketemu " di dalam tanda kutip
+        pq=false;
+        if(c==='"'){ if(row0||col===ia||col===it||col===ip) cur+='"'; continue; }
+        q=false;
+      }
+      if(q){
+        if(c==='"') pq=true;
+        else if(row0||col===ia||col===it||col===ip) cur+=c;
+      } else if(c==='"') q=true;
+      else if(c===',') endField();
+      else if(c==='\n') endRow();
+      else if(c!=='\r' && (row0||col===ia||col===it||col===ip)) cur+=c;
+    }
+    if(performance.now()-last>60){
+      onProgress(bytes/file.size,out.length);
+      await new Promise(r=>setTimeout(r,0)); last=performance.now();
+    }
+  }
+  try{reader.cancel();}catch(e){}
+  if(!row0&&(cur!==""||col>0)&&!done) endRow();
+  return out;
+}
+
+let DATA=[]; // {asin, title, price}
+const $=id=>document.getElementById(id);
+
+$("f").addEventListener("change",async e=>{
+  const file=e.target.files[0]; if(!file) return;
+  $("st").className=""; $("qb").disabled=$("bb").disabled=true;
+  const maxRows=Math.max(0,parseInt($("mr").value)||0);
+  try{
+    DATA=await loadCSV(file,maxRows,(f,n)=>{
+      $("st").textContent=`Membaca file… ${(f*100).toFixed(0)}% (${n.toLocaleString("id-ID")} produk valid)`;
+    });
+  }catch(err){ $("st").className="err"; $("st").textContent=err.message; return; }
+  QTREE=null;
+  $("st").textContent=`${DATA.length.toLocaleString("id-ID")} produk dengan harga valid siap dipakai.`;
+  $("qb").disabled=$("bb").disabled=DATA.length===0;
+});
+
+// ---------- Pengambilan sampel dari data asli (bootstrap jika n > ukuran data) ----------
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));const t=a[i];a[i]=a[j];a[j]=t;}return a;}
+function sample(n){
+  const out=[];
+  if(n<=DATA.length){
+    const idx=shuffle(Array.from({length:DATA.length},(_,i)=>i));
+    for(let i=0;i<n;i++) out.push(DATA[idx[i]]);
+  } else {
+    for(let i=0;i<n;i++) out.push(DATA[Math.floor(Math.random()*DATA.length)]);
+  }
+  return out;
+}
+
+// ---------- BST (kunci: harga; tie-break: nomor urut agar pohon tidak menjadi rantai) ----------
+function less(a,b){return a.p<b.p||(a.p===b.p&&a.k<b.k);}
+function insert(root,node){ // iteratif, tidak diukur
+  if(!root) return node;
+  let c=root;
+  for(;;){
+    if(less(node,c)){ if(!c.l){c.l=node;break;} c=c.l; }
+    else { if(!c.r){c.r=node;break;} c=c.r; }
+  }
+  return root;
+}
+function buildBST(items,sorted){
+  const arr=items.map((x,i)=>({p:x.price,k:i,d:x,l:null,r:null}));
+  if(sorted){ // urut menaik -> pohon miring ke kanan (kasus terburuk)
+    const idx=arr.map((_,i)=>i);
+    // insertion sort murni agar tidak memakai sort bawaan (n kecil, di luar pengukuran)
+    for(let i=1;i<idx.length;i++){const v=idx[i];let j=i-1;while(j>=0&&less(arr[v],arr[idx[j]])){idx[j+1]=idx[j];j--;}idx[j+1]=v;}
+    // sambungkan langsung sebagai rantai kanan
+    let root=null,tail=null;
+    for(const i of idx){const nd={p:arr[i].p,k:arr[i].k,d:arr[i].d,l:null,r:null}; if(!root)root=tail=nd; else{tail.r=nd;tail=nd;}}
+    return root;
+  }
+  let root=null; for(const nd of arr) root=insert(root,nd); return root;
+}
+
+// ---------- Traversal rekursif ----------
+function recPre(n,v){ if(!n)return; v(n); recPre(n.l,v); recPre(n.r,v); }
+function recIn(n,v){ if(!n)return; recIn(n.l,v); v(n); recIn(n.r,v); }
+function recPost(n,v){ if(!n)return; recPost(n.l,v); recPost(n.r,v); v(n); }
+
+// ---------- Traversal iteratif (stack eksplisit) ----------
+function itPre(root,v){
+  if(!root)return; const s=[root];
+  while(s.length){ const n=s.pop(); v(n); if(n.r)s.push(n.r); if(n.l)s.push(n.l); }
+}
+function itIn(root,v){
+  const s=[]; let c=root;
+  while(c||s.length){
+    while(c){s.push(c);c=c.l;}
+    c=s.pop(); v(c); c=c.r;
+  }
+}
+function itPost(root,v){
+  const s=[]; let c=root,last=null;
+  while(c||s.length){
+    while(c){s.push(c);c=c.l;}
+    const top=s[s.length-1];
+    if(top.r&&last!==top.r) c=top.r;
+    else { v(top); last=s.pop(); }
+  }
+}
+const ALG={
+  rec:{preorder:recPre,inorder:recIn,postorder:recPost},
+  iter:{preorder:itPre,inorder:itIn,postorder:itPost}
+};
+
+// ---------- Pencarian rentang harga (inorder -> hasil terurut menurut harga) ----------
+let QTREE=null,QN=0;
+$("qb").onclick=()=>{
+  const lo=parseFloat($("lo").value),hi=parseFloat($("hi").value);
+  const n=Math.max(1,Math.min(100000,parseInt($("qn").value)||1));
+  if(!(lo<=hi)){ $("qs").textContent="Harga min harus ≤ harga maks."; return; }
+  if(!QTREE||QN!==n){ QTREE=buildBST(sample(n),false); QN=n; }
+  const res=[];
+  const visit=nd=>{ if(nd.p>=lo&&nd.p<=hi) res.push(nd); };
+  const t0=performance.now();
+  ALG[$("qa").value].inorder(QTREE,visit);
+  const t1=performance.now();
+  $("qs").textContent=`${res.length.toLocaleString("id-ID")} produk dari ${n.toLocaleString("id-ID")} berada di rentang $${lo}–$${hi} · waktu traversal ${(t1-t0).toFixed(3)} ms. Menampilkan 50 pertama (terurut menurut harga).`;
+  const tb=$("qt").tBodies[0]; tb.textContent="";
+  for(const nd of res.slice(0,50)){
+    const tr=tb.insertRow();
+    tr.insertCell().textContent=nd.d.asin;
+    const c=tr.insertCell(); c.className="l"; c.textContent=nd.d.title; c.title=nd.d.title;
+    tr.insertCell().textContent="$"+nd.p.toFixed(2);
+  }
+};
+
+// ---------- Benchmark ----------
+const SIZES=[100,1000,5000,10000,50000,100000];
+let LAST=null;
+function median(a){const b=a.slice();for(let i=1;i<b.length;i++){const v=b[i];let j=i-1;while(j>=0&&b[j]>v){b[j+1]=b[j];j--;}b[j+1]=v;}return b[b.length>>1];}
+function timeIt(fn,root,reps){
+  let cnt=0; const v=()=>{cnt++;};
+  fn(root,v); // pemanasan
+  const ts=[];
+  for(let r=0;r<reps;r++){ const t0=performance.now(); fn(root,v); ts.push(performance.now()-t0); }
+  return median(ts);
+}
+$("bb").onclick=async()=>{
+  const trav=$("bt").value, skew=$("bs").value==="skew", reps=Math.max(1,parseInt($("br").value)||5);
+  const sizes=skew?SIZES.filter(n=>n<=5000):SIZES;
+  const rows=[]; $("bb").disabled=true; $("dl").disabled=true;
+  for(const n of sizes){
+    $("bst").textContent=`Mengukur n = ${n.toLocaleString("id-ID")}…`;
+    await new Promise(r=>setTimeout(r,20));
+    const root=buildBST(sample(n),skew);
+    const ti=timeIt(ALG.iter[trav],root,reps);
+    let tr;
+    try{ tr=timeIt(ALG.rec[trav],root,reps); }catch(e){ tr=NaN; }
+    rows.push({n,ti,tr});
+  }
+  LAST={rows,trav,skew}; draw(); fillTable(rows);
+  $("bst").textContent=`Selesai: ${trav}, pohon ${skew?"miring":"acak"}, median dari ${reps} pengulangan. Hanya waktu traversal yang diukur.`;
+  $("bb").disabled=false; $("dl").disabled=false;
+};
+function fillTable(rows){
+  const tb=$("bt2").tBodies[0]; tb.textContent="";
+  for(const r of rows){
+    const tr=tb.insertRow();
+    [r.n.toLocaleString("id-ID"),r.ti.toFixed(4),isNaN(r.tr)?"stack overflow":r.tr.toFixed(4),
+     (r.ti/r.n*1000).toFixed(4),isNaN(r.tr)?"–":(r.tr/r.n*1000).toFixed(4)].forEach(x=>tr.insertCell().textContent=x);
+  }
+}
+function draw(){
+  const cv=$("cv"),g=cv.getContext("2d"),W=cv.width,H=cv.height;
+  const css=getComputedStyle(document.body);
+  const fg=css.color,mut=css.getPropertyValue("--mut"),line=css.getPropertyValue("--line"),A=css.getPropertyValue("--a"),B=css.getPropertyValue("--b");
+  g.clearRect(0,0,W,H); g.fillStyle=css.getPropertyValue("--card"); g.fillRect(0,0,W,H);
+  const {rows,trav,skew}=LAST, L=70,R=20,T=40,Bm=50;
+  const maxX=Math.max(...rows.map(r=>r.n));
+  let maxY=0; rows.forEach(r=>{maxY=Math.max(maxY,r.ti,isNaN(r.tr)?0:r.tr);}); maxY=(maxY||1)*1.1;
+  const X=n=>L+(n/maxX)*(W-L-R), Y=t=>H-Bm-(t/maxY)*(H-T-Bm);
+  g.font="13px system-ui"; g.fillStyle=fg; g.textAlign="left";
+  g.fillText(`Running time traversal ${trav} (${skew?"pohon miring":"pohon acak"})`,L,22);
+  g.strokeStyle=line; g.fillStyle=mut; g.textAlign="right";
+  for(let i=0;i<=5;i++){const t=maxY*i/5,y=Y(t);g.beginPath();g.moveTo(L,y);g.lineTo(W-R,y);g.stroke();g.fillText(t.toFixed(2),L-8,y+4);}
+  g.textAlign="center";
+  rows.forEach(r=>g.fillText(r.n>=1000?(r.n/1000)+"k":r.n,X(r.n),H-Bm+18));
+  g.fillText("ukuran masukan n",(L+W-R)/2,H-8);
+  g.save();g.translate(16,(T+H-Bm)/2);g.rotate(-Math.PI/2);g.fillText("waktu (ms)",0,0);g.restore();
+  const series=[["Iteratif",A,r=>r.ti],["Rekursif",B,r=>r.tr]];
+  series.forEach(([name,col,f],si)=>{
+    g.strokeStyle=col;g.fillStyle=col;g.lineWidth=2;g.beginPath();let first=true;
+    rows.forEach(r=>{const v=f(r);if(isNaN(v))return;const x=X(r.n),y=Y(v);first?g.moveTo(x,y):g.lineTo(x,y);first=false;});
+    g.stroke();
+    rows.forEach(r=>{const v=f(r);if(isNaN(v))return;g.beginPath();g.arc(X(r.n),Y(v),3.5,0,7);g.fill();});
+    g.fillRect(W-210+si*100,12,12,12);g.fillStyle=fg;g.textAlign="left";g.fillText(name,W-193+si*100,23);
+  });
+}
+$("dl").onclick=()=>$("cv").toBlob(b=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="grafik_running_time.png";a.click();});
+matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>LAST&&draw());
+</script>
+</body>
+</html>
